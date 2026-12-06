@@ -207,6 +207,3 @@ def register(tree: app_commands.CommandTree):
                 await deliver_files(interaction, [(img_buf, img_name), (txt_buf, txt_name)])
             else:
                 await deliver(interaction, out[0], out[1])
-        )
-        if out is not None:
-            await deliver(interaction, out[0], out[1])
