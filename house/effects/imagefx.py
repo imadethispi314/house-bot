@@ -410,130 +410,64 @@ def pixelate(
     return buf, f"pixelated.{ext}"
 
 
+def _load_mono_font(size: int = 14):
+    for path in (
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\lucon.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    ):
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
 def ascii_art(
     data: bytes,
     width: int = 100,
     color: bool = False,
     as_text: bool = False,
     limit: int = DEFAULT_UPLOAD_LIMIT,
-) -> tuple[io.BytesIO, str]:
-    """Convert an image to ASCII art as either a .txt file or a rendered image."""
+):
     img = load_rgb(data, 1200)
-    # Terminal characters are roughly twice as tall as they are wide.
-    rows = max(1, int(img.height / img.width * width * 0.5))
+    font = _load_mono_font(14)
+    bbox = font.getbbox("Mg")
+    char_w = max(1, round(font.getlength("M")))
+    char_h = max(1, (bbox[3] - bbox[1]) + 2)
+
+    rows = max(1, int(img.height / img.width * width * (char_w / char_h)))
     small = img.resize((width, rows), Image.LANCZOS)
 
     gray = ImageOps.autocontrast(small.convert("L"), cutoff=1)
     ramp_idx = (np.asarray(gray) / 255.0 * (len(_ASCII_RAMP) - 1)).astype(int)
     lines = ["".join(_ASCII_RAMP[idx] for idx in row) for row in ramp_idx]
+    txt_buf = io.BytesIO("\n".join(lines).encode("utf-8"))
 
     if as_text:
-        return io.BytesIO("\n".join(lines).encode("utf-8")), "ascii.txt"
+        return txt_buf, "ascii.txt"
 
-    try:
-        font = ImageFont.load_default(size=14)
-    except TypeError:
-        font = ImageFont.load_default()
-
-    char_w = max(1, round(font.getlength("M")))
-    char_h = font.getbbox("M")[3] + 3
-    canvas = Image.new("RGB", (width * char_w, rows * char_h), "black")
+    canvas = Image.new("RGB", (width * char_w + 8, rows * char_h + 8), "black")
     draw = ImageDraw.Draw(canvas)
     pixels = np.asarray(small)
 
     for row_idx, line in enumerate(lines):
-        y = row_idx * char_h
+        y = 4 + row_idx * char_h
         if color:
             for col_idx, ch in enumerate(line):
                 if ch != " ":
                     rgb = tuple(int(v) for v in pixels[row_idx, col_idx])
-                    draw.text((col_idx * char_w, y), ch, font=font, fill=rgb)
+                    draw.text((4 + col_idx * char_w, y), ch, font=font, fill=rgb)
         else:
-            draw.text((0, y), line, font=font, fill="white")
+            draw.text((4, y), line, font=font, fill="white")
 
-    buf, ext = save_within_limit(canvas, limit, allow_png=True)
-    return buf, f"ascii.{ext}"
-
-
-# ---------- caseoh face bulge ----------
-
-def _get_face_cascade():
-    global _cascade_loaded, _face_cascade
-    if not _cascade_loaded:
-        path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-        if os.path.exists(path):
-            classifier = cv2.CascadeClassifier(path)
-            if not classifier.empty():
-                _face_cascade = classifier
-        _cascade_loaded = True
-    return _face_cascade
-
-
-def _find_skin_face(bgr: np.ndarray) -> np.ndarray | None:
-    """Fallback detector using the largest skin-toned region when Haar cascades are missing."""
-    height, width = bgr.shape[:2]
-    scale = min(1.0, 160.0 / max(height, width))
-    small = cv2.resize(bgr, None, fx=scale, fy=scale) if scale < 1 else bgr
-
-    ycrcb = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
-    mask = cv2.inRange(ycrcb, (40, 135, 85), (255, 175, 128))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        return None
-
-    largest = max(contours, key=cv2.contourArea)
-    x, y, box_w, box_h = cv2.boundingRect(largest)
-    if box_w * box_h < 0.01 * small.shape[0] * small.shape[1]:
-        return None
-
-    # Ignore elongated neck/chest regions below the face.
-    box_h = min(box_h, box_w * 1.15)
-    cx = (x + box_w / 2) / scale
-    cy = (y + box_h / 2) / scale
-    size = max(box_w, box_h) / scale
-    return np.array([cx, cy, size], dtype=np.float32)
-
-
-class FaceTracker:
-    """Detect and exponentially smooth the main face position across frames."""
-
-    def __init__(self):
-        self.smoothed_face: np.ndarray | None = None
-        self.frame_index = 0
-
-    def update(self, bgr: np.ndarray) -> np.ndarray:
-        if self.frame_index % 3 == 0:
-            detected = self._detect_face(bgr)
-            if detected is not None:
-                if self.smoothed_face is None:
-                    self.smoothed_face = detected
-                else:
-                    self.smoothed_face = self.smoothed_face * 0.6 + detected * 0.4
-
-        self.frame_index += 1
-        if self.smoothed_face is None:
-            height, width = bgr.shape[:2]
-            return np.array([width / 2, height * 0.5, min(width, height) * 0.5], dtype=np.float32)
-        return self.smoothed_face
-
-    @staticmethod
-    def _detect_face(bgr: np.ndarray) -> np.ndarray | None:
-        with _cascade_lock:
-            cascade = _get_face_cascade()
-            if cascade is not None:
-                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-                min_face = max(24, gray.shape[1] // 12)
-                faces = cascade.detectMultiScale(gray, 1.2, 5, minSize=(min_face, min_face))
-                if len(faces):
-                    x, y, w, h = max(faces, key=lambda rect: rect[2] * rect[3])
-                    return np.array([x + w / 2, y + h / 2, max(w, h)], dtype=np.float32)
-                return None
-
-        return _find_skin_face(bgr)
-
+    img_buf, ext = save_within_limit(canvas, max(1024, limit - txt_buf.getbuffer().nbytes), allow_png=True)
+    return img_buf, f"ascii.{ext}", txt_buf, "ascii.txt"
 
 def _bulge_ellipse(
     bgr: np.ndarray,
@@ -570,36 +504,6 @@ def _bulge_ellipse(
         borderMode=cv2.BORDER_REPLICATE,
     )
     return out
-
-
-def face_bulge(bgr: np.ndarray, strength: int, tracker: FaceTracker) -> np.ndarray:
-    """Puff both cheeks outward while leaving the center of the face relatively small."""
-    cx, cy, size = tracker.update(bgr)
-    bulge_power = 0.15 + strength * 0.07
-    radius = size * 0.55
-    for side in (-1, 1):
-        bgr = _bulge_ellipse(
-            bgr,
-            cx + side * size * 0.2,
-            cy + size * 0.1,
-            radius,
-            radius * 0.85,
-            bulge_power,
-        )
-    return bgr
-
-
-def caseoh_image(
-    data: bytes,
-    strength: int = 6,
-    limit: int = DEFAULT_UPLOAD_LIMIT,
-) -> tuple[io.BytesIO, str]:
-    rgb = np.asarray(load_rgb(data, 1280))
-    bgr = np.ascontiguousarray(rgb[:, :, ::-1])
-    warped_rgb = face_bulge(bgr, strength, FaceTracker())[:, :, ::-1]
-    buf, ext = save_within_limit(Image.fromarray(np.ascontiguousarray(warped_rgb)), limit)
-    return buf, f"caseoh.{ext}"
-
 
 def ruin_image(data: bytes, limit: int = DEFAULT_UPLOAD_LIMIT) -> tuple[io.BytesIO, str]:
     """Apply every image destruction effect in sequence."""
