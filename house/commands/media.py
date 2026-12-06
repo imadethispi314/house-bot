@@ -6,13 +6,11 @@ from discord import app_commands
 import house.effects.imagefx as imagefx
 import house.effects.mediafx as mediafx
 import house.effects.video_edit as video_edit
-from house.core.corrupt_ui import open_corrupt_picker
 from house.discord_helpers import (
     check_media,
     choices,
     defer_and_download,
     deliver,
-    do_caseoh,
     do_corrupt,
     do_slowed_reverb,
     everywhere,
@@ -206,7 +204,6 @@ def register(tree: app_commands.CommandTree):
         style="The kind of damage (default: mix)",
         start_at="Keep the video clean until this many seconds in, then start corrupting (0 = from the start)",
         halfway="First half stays clean and only the second half gets corrupted (overrides start_at)",
-        pick_time="Open an interactive timeline scrubber to pick when corruption starts",
     )
     @app_commands.choices(
         target=choices([
@@ -235,7 +232,7 @@ def register(tree: app_commands.CommandTree):
         if err:
             return await refuse(interaction, err)
         if pick_time:
-            await open_corrupt_picker(interaction, video, intensity, target, style, start_at, halfway)
+            await do_corrupt(interaction, video, intensity, target, style, start_at, halfway)  # this scrubber menu gemini made is wasting my time :rage:
         else:
             await do_corrupt(interaction, video, intensity, target, style, start_at, halfway)
 
