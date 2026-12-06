@@ -12,6 +12,7 @@ import house.effects.textfx as textfx
 from house.config import DISCORD_MESSAGE_LIMIT, MAX_CONVERT_BYTES, MAX_TXT_BYTES, QUESTION_ALIAS, QUESTION_NAME
 from house.discord_helpers import (
     NO_MENTIONS,
+    choices,
     defer_and_download,
     deliver,
     do_corrupt,
@@ -20,7 +21,7 @@ from house.discord_helpers import (
     do_slowed_reverb,
     everywhere,
     fail,
-    pick_attachment,
+    pick_attachment, 
     refuse,
     run_job,
     upload_limit,
@@ -104,6 +105,52 @@ def register(tree: app_commands.CommandTree):
             await deliver(interaction, io.BytesIO(result.encode("utf-8")), out_name)
         else:
             await interaction.edit_original_response(content=result, allowed_mentions=NO_MENTIONS)
+
+
+    @tree.command(
+        name="bad_translate",
+        description="Ruins text using early-model style translation",
+    )
+    @everywhere
+    @app_commands.checks.cooldown(1, 8.0)
+    @app_commands.describe(
+        text="The text to mangle",
+        mode="Which early-MT failure mode to use",
+        hops="How many languages to bounce through in Chain mode (2-15)",
+        target="Final language code (default: en)",
+    )
+    @app_commands.choices(
+        mode=choices([
+            ("1960s Word-by-Word (no context)", "word_by_word"),
+            ("1990s Phrase SMT (broken 2-word chunks)", "phrase_smt"),
+            ("Multi-Hop Telephone Chain", "chain"),
+        ])
+    )
+    async def bad_translate(
+        interaction: discord.Interaction,
+        text: str,
+        mode: str = "word_by_word",
+        hops: app_commands.Range[int, 2, 15] = 6,
+        target: str = "en",
+    ):
+        if len(text) > 1000:
+            return await refuse(interaction, "keep it under 1000 characters")
+        await interaction.response.defer()
+        res = await run_job(
+            interaction,
+            "bad_translate",
+            textfx.bad_translate,
+            text,
+            mode,
+            hops,
+            target,
+        )
+        if res is not None:
+            translated, route = res
+            msg = f"{translated}\n-# {route}"
+            if len(msg) > DISCORD_MESSAGE_LIMIT:
+                msg = msg[: DISCORD_MESSAGE_LIMIT - 3] + "..."
+            await interaction.edit_original_response(content=msg, allowed_mentions=NO_MENTIONS)
 
     @tree.command(
         name="convert",
