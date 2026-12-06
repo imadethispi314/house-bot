@@ -52,7 +52,122 @@ def register(tree: app_commands.CommandTree):
         if result is not None:
             buf, note = result
             await deliver(interaction, buf, "scrambled.mp4", f"-# {note}" if note else None)
+    @tree.command(name="eq", description="Simple audio equalizer for audio or video")
+    @everywhere
+    @app_commands.checks.cooldown(1, 10.0)
+    @app_commands.describe(
+        file="Audio or video file",
+        preset="Quick EQ preset (overrides sliders if picked)",
+        bass="Low end in dB (-20 to +20)",
+        mids="Vocals / midrange in dB (-20 to +20)",
+        treble="Highs / crispness in dB (-20 to +20)",
+    )
+    @app_commands.choices(
+        preset=choices([
+            ("Bass Boost", "bass_boost"),
+            ("Vocal Boost", "vocal"),
+            ("Warm", "warm"),
+            ("Treble Boost", "treble_boost"),
+            ("Tinny / Phone", "tinny"),
+            ("Underwater", "underwater"),
+            ("Earrape", "earrape"),
+        ])
+    )
+    async def eq(
+        interaction: discord.Interaction,
+        file: discord.Attachment,
+        preset: Optional[str] = None,
+        bass: app_commands.Range[float, -20.0, 20.0] = 0.0,
+        mids: app_commands.Range[float, -20.0, 20.0] = 0.0,
+        treble: app_commands.Range[float, -20.0, 20.0] = 0.0,
+    ):
+        kind, err = check_media(file, ("audio", "video"))
+        if err:
+            return await refuse(interaction, err)
+        data = await defer_and_download(interaction, file)
+        if data is None:
+            return
+        ext = safe_ext(file.filename, ".mp4" if kind == "video" else ".mp3")
+        out = await run_job(
+            interaction,
+            "eq",
+            mediafx.equalize_basic,
+            data,
+            ext,
+            preset,
+            float(bass),
+            float(mids),
+            float(treble),
+            upload_limit(interaction),
+        )
+        if out is not None:
+            await deliver(interaction, out[0], out[1])
 
+    @tree.command(name="eq_pro", description="10-band parametric equalizer with Q, preamp, and custom bands")
+    @everywhere
+    @app_commands.checks.cooldown(1, 10.0)
+    @app_commands.describe(
+        file="Audio or video file",
+        hz_31="31 Hz sub-bass (-24 to +24 dB)",
+        hz_62="62 Hz bass (-24 to +24 dB)",
+        hz_125="125 Hz upper bass (-24 to +24 dB)",
+        hz_250="250 Hz low mids (-24 to +24 dB)",
+        hz_500="500 Hz mids (-24 to +24 dB)",
+        khz_1="1 kHz upper mids (-24 to +24 dB)",
+        khz_2="2 kHz presence (-24 to +24 dB)",
+        khz_4="4 kHz brilliance (-24 to +24 dB)",
+        khz_8="8 kHz highs (-24 to +24 dB)",
+        khz_16="16 kHz air (-24 to +24 dB)",
+        q_factor="Band Q / sharpness (0.2 to 10.0, default 1.4)",
+        preamp="Input gain in dB (-20 to +20)",
+        limiter="Prevent clipping (default True)",
+        custom_bands="Extra bands as freq:gain[:q], comma-separated (e.g. 120:6:1.2, 3500:-4)",
+    )
+    async def eq_pro(
+        interaction: discord.Interaction,
+        file: discord.Attachment,
+        hz_31: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        hz_62: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        hz_125: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        hz_250: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        hz_500: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        khz_1: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        khz_2: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        khz_4: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        khz_8: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        khz_16: app_commands.Range[float, -24.0, 24.0] = 0.0,
+        q_factor: app_commands.Range[float, 0.2, 10.0] = 1.4,
+        preamp: app_commands.Range[float, -20.0, 20.0] = 0.0,
+        limiter: bool = True,
+        custom_bands: Optional[str] = None,
+    ):
+        kind, err = check_media(file, ("audio", "video"))
+        if err:
+            return await refuse(interaction, err)
+        data = await defer_and_download(interaction, file)
+        if data is None:
+            return
+        ext = safe_ext(file.filename, ".mp4" if kind == "video" else ".mp3")
+        bands = {
+            31: float(hz_31), 62: float(hz_62), 125: float(hz_125), 250: float(hz_250),
+            500: float(hz_500), 1000: float(khz_1), 2000: float(khz_2), 4000: float(khz_4),
+            8000: float(khz_8), 16000: float(khz_16),
+        }
+        out = await run_job(
+            interaction,
+            "eq_pro",
+            mediafx.equalize_pro,
+            data,
+            ext,
+            bands,
+            float(q_factor),
+            float(preamp),
+            limiter,
+            custom_bands,
+            upload_limit(interaction),
+        )
+        if out is not None:
+            await deliver(interaction, out[0], out[1])
     @tree.command(
         name="scramble_audio",
         description="Chops an audio file into pieces and shuffles them",
@@ -282,28 +397,6 @@ def register(tree: app_commands.CommandTree):
 
         if out is not None:
             await deliver(interaction, out[0], out[1])
-
-    @tree.command(
-        name="caseoh",
-        description="Puffs the face up wide and pitches the voice up. dont stay away",
-    )
-    @everywhere
-    @app_commands.checks.cooldown(1, 20.0)
-    @app_commands.describe(
-        file="An image or a video with a face in it",
-        strength="How puffed up the face gets, 1 to 10 (default 6)",
-        pitch="Voice pitch in percent, 100 is normal and 200 is double (default 160). Speed stays the same",
-    )
-    async def caseoh(
-        interaction: discord.Interaction,
-        file: discord.Attachment,
-        strength: app_commands.Range[int, 1, 10] = 6,
-        pitch: app_commands.Range[int, 50, 200] = 160,
-    ):
-        kind, err = check_media(file, ("image", "video"))
-        if err:
-            return await refuse(interaction, err)
-        await do_caseoh(interaction, file, kind, strength, pitch)
 
     @tree.command(name="ruin", description="Does everything bad to a file at once")
     @everywhere
