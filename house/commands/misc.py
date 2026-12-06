@@ -10,12 +10,11 @@ from discord import app_commands
 import house.convert.converter as converter
 import house.effects.textfx as textfx
 from house.config import DISCORD_MESSAGE_LIMIT, MAX_CONVERT_BYTES, MAX_TXT_BYTES, QUESTION_ALIAS, QUESTION_NAME
-from house.core.corrupt_ui import open_corrupt_picker
 from house.discord_helpers import (
     NO_MENTIONS,
     defer_and_download,
     deliver,
-    do_caseoh,
+    do_corrupt,
     do_deepfry,
     do_pixelsort,
     do_slowed_reverb,
@@ -156,7 +155,7 @@ def register(tree: app_commands.CommandTree):
         att, _, err = pick_attachment(message, ("video",))
         if err:
             return await refuse(interaction, err)
-            await do_corrupt(interaction, att, intensity=5)
+        await do_corrupt(interaction, att, intensity=5)
 
     @tree.context_menu(name="deepfry this")
     @everywhere
