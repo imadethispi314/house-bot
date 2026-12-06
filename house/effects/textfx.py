@@ -100,3 +100,89 @@ def random_numbers(count: int = 12) -> str:
     footer = random.choice(_FOOTERS)
     body = "\n".join(lines)
     return f"{header}\n```\n{body}\n```\n-# {footer}"
+
+
+import json
+import urllib.parse
+import urllib.request
+
+_PIVOT_LANGS = [
+    "la", "zu", "mn", "haw", "gd", "yi", "xh", "my",
+    "km", "lo", "am", "hy", "ka", "eu", "cy", "eo",
+    "mg", "sm", "ja", "ar", "ru", "fi", "hu", "tr",
+]
+
+
+def _raw_translate(text: str, src: str, dst: str) -> str:
+    if not text.strip():
+        return text
+    params = urllib.parse.urlencode({
+        "client": "gtx",
+        "sl": src,
+        "tl": dst,
+        "dt": "t",
+        "q": text,
+    })
+    url = f"https://translate.googleapis.com/translate_a/single?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return "".join(part[0] for part in data[0] if part and part[0])
+
+
+def bad_translate(
+    text: str,
+    mode: str = "word_by_word",
+    hops: int = 6,
+    target: str = "en",
+) -> tuple[str, str]:
+    """Translate text badly by simulating early MT models or multi-hop round-trips."""
+    target = target.strip().lower() or "en"
+    hops = max(2, min(15, int(hops)))
+    pool = [lang for lang in _PIVOT_LANGS if lang != target]
+    chain = random.sample(pool, k=min(hops, len(pool)))
+
+    if mode == "word_by_word":
+        # 1960s Georgetown-IBM style: translate every word in isolation with zero context
+        words = re.findall(r"\S+", text)
+        pivot = random.choice(["ja", "la", "ar", "ru", "fi"])
+        out_words = []
+        for w in words[:80]:
+            m = re.match(r"^([^\w]*)(.*?)([^\w]*)$", w)
+            pre, core, post = m.groups() if m else ("", w, "")
+            if not core:
+                out_words.append(w)
+                continue
+            mid = _raw_translate(core, "auto", pivot)
+            back = _raw_translate(mid, pivot, target)
+            out_words.append(f"{pre}{back.strip()}{post}")
+        # Naive early-MT word-order swap (occasional adjacent inversion)
+        for i in range(0, len(out_words) - 1, 3):
+            if random.random() < 0.35:
+                out_words[i], out_words[i + 1] = out_words[i + 1], out_words[i]
+        return " ".join(out_words), f"word-by-word via {pivot} -> {target}"
+
+    if mode == "phrase_smt":
+        # 1990s phrase-based SMT: 2-word chunks translated independently through 2 hops
+        words = re.findall(r"\S+", text)
+        p1, p2 = random.sample(pool, 2)
+        chunks = [" ".join(words[i : i + 2]) for i in range(0, min(len(words), 80), 2)]
+        out_chunks = []
+        for ch in chunks:
+            t1 = _raw_translate(ch, "auto", p1)
+            t2 = _raw_translate(t1, p1, p2)
+            t3 = _raw_translate(t2, p2, target)
+            out_chunks.append(t3.strip())
+        return " ".join(out_chunks), f"2-word SMT chunks: auto -> {p1} -> {p2} -> {target}"
+
+    # Default: multi-hop telephone chain
+    cur = text
+    prev = "auto"
+    route = ["auto"]
+    for lang in chain:
+        cur = _raw_translate(cur, prev, lang)
+        prev = lang
+        route.append(lang)
+    cur = _raw_translate(cur, prev, target)
+    route.append(target)
+    return cur, " -> ".join(route)
