@@ -156,7 +156,7 @@ def register(tree: app_commands.CommandTree):
         att, _, err = pick_attachment(message, ("video",))
         if err:
             return await refuse(interaction, err)
-        await open_corrupt_picker(interaction, att, intensity=5)
+            await do_corrupt(interaction, att, intensity=5)
 
     @tree.context_menu(name="deepfry this")
     @everywhere
@@ -185,22 +185,13 @@ def register(tree: app_commands.CommandTree):
             return await refuse(interaction, err)
         await do_slowed_reverb(interaction, att, kind)
 
-    @tree.context_menu(name="caseoh this")
-    @everywhere
-    @app_commands.checks.cooldown(1, 20.0)
-    async def caseoh_this(interaction: discord.Interaction, message: discord.Message):
-        att, kind, err = pick_attachment(message, ("image", "video"))
-        if err:
-            return await refuse(interaction, err)
-        await do_caseoh(interaction, att, kind)
-
     # ---------- help / info / random ----------
 
     @tree.command(name="help", description="Poop")
     @everywhere
     async def help_command(interaction: discord.Interaction):
         embed = discord.Embed(
-            title="👋 How to use house 合",
+            title="How to use Dr. House 合",
             description=(
                 "Type `/` and pick a command from the list. If it wants a file, click the "
                 "**file box** that appears and press Enter.\n"
