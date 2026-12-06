@@ -202,7 +202,20 @@ async def deliver(
     except discord.HTTPException as exc:
         log.warning("Upload failed: %s", exc)
         await fail(interaction, "Discord refused the result (probably too big)")
-
+async def deliver_files(
+    interaction: discord.Interaction,
+    files: list[tuple[object, str]],
+    caption: Optional[str] = None,
+):
+    try:
+        await interaction.edit_original_response(
+            content=caption,
+            attachments=[discord.File(buf, filename=name) for buf, name in files],
+            allowed_mentions=NO_MENTIONS,
+        )
+    except discord.HTTPException as exc:
+        log.warning("Upload failed: %s", exc)
+        await fail(interaction, "Discord refused the result (probably too big)")
 
 async def defer_and_download(
     interaction: discord.Interaction,
