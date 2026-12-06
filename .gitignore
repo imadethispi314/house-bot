@@ -1,0 +1,8 @@
+.env
+_env
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+bin/*.exe
+bin/*.dll
