@@ -472,3 +472,133 @@ def ruin_video(
     if forever:
         return infinite_video(buf.getvalue(), ".mp4", "forever", size_limit), "ruined_forever.webm"
     return buf, "ruined.mp4"
+
+
+EQ_PRESETS = {
+    "bass_boost": (12.0, 0.0, 0.0),
+    "vocal": (-4.0, 6.0, 4.0),
+    "warm": (5.0, 1.0, -3.0),
+    "treble_boost": (0.0, 0.0, 10.0),
+    "tinny": (-14.0, 4.0, 8.0),
+    "underwater": (8.0, -10.0, -18.0),
+    "earrape": (20.0, 12.0, 12.0),
+}
+
+
+def _apply_audio_filter(
+    data: bytes,
+    ext: str,
+    af: str,
+    out_stem: str,
+    size_limit: int,
+) -> tuple[io.BytesIO, str]:
+    with temp_workspace(data, ext) as (tmp, src):
+        info = media_info(src)
+        if not info["has_audio"]:
+            raise UserError("There's no audio track in that file.")
+
+        if info["has_video"]:
+            out_path = tmp / "out.mp4"
+            # Try stream-copying video first so EQ on videos is instant
+            try:
+                run_ffmpeg(
+                    [
+                        "-i", src, "-t", MAX_CLIP_SECONDS,
+                        "-c:v", "copy", "-af", af,
+                        "-c:a", "aac", "-b:a", "160k",
+                        "-movflags", "+faststart", out_path,
+                    ],
+                    timeout=180,
+                )
+                if out_path.stat().st_size <= size_limit:
+                    return io.BytesIO(out_path.read_bytes()), f"{out_stem}.mp4"
+            except FFmpegError:
+                pass
+
+            def build_vf(factor: float) -> str:
+                vf = cap_resolution_filter(FRAME_PIXELS * 2)
+                return f"{vf},{shrink_filter(factor)}" if factor < 1 else vf
+
+            if not encode_h264_ladder(src, out_path, build_vf, size_limit, True, ("-t", MAX_CLIP_SECONDS), af):
+                raise UserError("The result is too big to upload. Try a shorter clip.")
+            return io.BytesIO(out_path.read_bytes()), f"{out_stem}.mp4"
+
+        out_path = tmp / "out.mp3"
+        for kbps in (192, 128, 64):
+            run_ffmpeg(
+                [
+                    "-i", src, "-vn", "-t", MAX_AUDIO_SECONDS, "-af", af,
+                    "-c:a", "libmp3lame", "-b:a", f"{kbps}k", out_path,
+                ],
+                timeout=180,
+            )
+            if out_path.stat().st_size <= size_limit:
+                return io.BytesIO(out_path.read_bytes()), f"{out_stem}.mp3"
+
+        raise UserError("The result is too big to upload. Try a shorter piece.")
+
+
+def equalize_basic(
+    data: bytes,
+    ext: str = ".mp3",
+    preset: str | None = None,
+    bass: float = 0.0,
+    mids: float = 0.0,
+    treble: float = 0.0,
+    size_limit: int = DEFAULT_UPLOAD_LIMIT,
+) -> tuple[io.BytesIO, str]:
+    if preset and preset in EQ_PRESETS:
+        bass, mids, treble = EQ_PRESETS[preset]
+
+    filters = []
+    if bass:
+        filters.append(f"bass=g={bass:.1f}:f=100:w=0.6")
+    if mids:
+        filters.append(f"equalizer=f=1000:width_type=q:w=1.0:g={mids:.1f}")
+    if treble:
+        filters.append(f"treble=g={treble:.1f}:f=4000:w=0.6")
+    if not filters:
+        raise UserError("Pick a preset or change at least one slider.")
+    if preset != "earrape":
+        filters.append("alimiter=limit=0.95")
+
+    return _apply_audio_filter(data, ext, ",".join(filters), "eq", size_limit)
+
+
+def equalize_pro(
+    data: bytes,
+    ext: str = ".mp3",
+    bands: dict[int, float] | None = None,
+    q_factor: float = 1.4,
+    preamp: float = 0.0,
+    limiter: bool = True,
+    custom_bands: str | None = None,
+    size_limit: int = DEFAULT_UPLOAD_LIMIT,
+) -> tuple[io.BytesIO, str]:
+    filters: list[str] = []
+    if preamp:
+        filters.append(f"volume={preamp:.1f}dB")
+
+    for freq, gain in (bands or {}).items():
+        if gain:
+            filters.append(f"equalizer=f={freq}:width_type=q:w={q_factor:.2f}:g={gain:.1f}")
+
+    if custom_bands:
+        for chunk in custom_bands.split(","):
+            parts = [p.strip() for p in chunk.split(":") if p.strip()]
+            if len(parts) < 2:
+                raise UserError("Use `freq:gain` or `freq:gain:q` for custom_bands (e.g. `120:6:1.2, 3500:-4`).")
+            try:
+                f = max(20.0, min(20000.0, float(parts[0])))
+                g = max(-30.0, min(30.0, float(parts[1])))
+                q = max(0.1, min(10.0, float(parts[2]))) if len(parts) >= 3 else q_factor
+            except ValueError:
+                raise UserError("Custom bands must be numbers like `120:6:1.2`.") from None
+            filters.append(f"equalizer=f={f:.1f}:width_type=q:w={q:.2f}:g={g:.1f}")
+
+    if not filters:
+        raise UserError("Adjust at least one band, preamp, or custom_bands.")
+    if limiter:
+        filters.append("alimiter=limit=0.95")
+
+    return _apply_audio_filter(data, ext, ",".join(filters), "eq_pro", size_limit)
